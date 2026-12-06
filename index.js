@@ -1,72 +1,61 @@
 
 const express = require("express");
 const cors = require("cors");
-const { generatePairingCode } = require("./pair");
+
+const {
+  generatePairingCode,
+  sessions
+} = require("./pair");
 
 const app = express();
-const PORT = process.env.PORT || 3000;
 
 app.use(cors());
 app.use(express.json());
 
-let requests = 0;
-const startedAt = Date.now();
-const limits = new Map();
+const PORT = process.env.PORT || 3000;
 
-// Basic per-IP rate limit
-app.use("/api/pair", (req, res, next) => {
-  const ip = req.ip;
-  const now = Date.now();
-  const record = limits.get(ip) || {
-    count: 0,
-    reset: now + 15 * 60 * 1000
-  };
-
-  if (now > record.reset) {
-    record.count = 0;
-    record.reset = now + 15 * 60 * 1000;
-  }
-
-  if (record.count >= 5) {
-    return res.status(429).json({
-      success: false,
-      message: "Too many requests. Try again later."
-    });
-  }
-
-  record.count++;
-  limits.set(ip, record);
-  next();
-});
+let totalRequests = 0;
 
 app.use((req, res, next) => {
-  requests++;
+  totalRequests++;
   next();
 });
 
+// Home
 app.get("/", (req, res) => {
   res.json({
+    success: true,
     name: "SHERRI MD API",
     status: "online",
-    version: "1.0.0"
+    version: "1.0.0",
+    endpoints: [
+      "/api/health",
+      "/api/stats",
+      "/api/pair?number=923XXXXXXXXX"
+    ]
   });
 });
 
+// Health
 app.get("/api/health", (req, res) => {
   res.json({
     success: true,
-    status: "online"
+    status: "online",
+    service: "SHERRI MD API"
   });
 });
 
+// Stats
 app.get("/api/stats", (req, res) => {
   res.json({
     success: true,
-    requests,
-    uptime: Math.floor((Date.now() - startedAt) / 1000)
+    requests: totalRequests,
+    activeSessions: sessions.size,
+    uptime: Math.floor(process.uptime())
   });
 });
 
+// Pairing
 app.get("/api/pair", async (req, res) => {
   const number = String(req.query.number || "")
     .replace(/\D/g, "");
@@ -74,28 +63,30 @@ app.get("/api/pair", async (req, res) => {
   if (number.length < 10 || number.length > 15) {
     return res.status(400).json({
       success: false,
-      message: "Enter a valid number with country code."
+      message: "Valid phone number with country code required"
     });
   }
 
   try {
-    const code = await generatePairingCode(number);
+    const result = await generatePairingCode(number);
 
-    res.json({
+    return res.json({
       success: true,
-      number,
-      code
+      number: result.number,
+      code: result.code,
+      message: "Pairing code generated successfully"
     });
+
   } catch (error) {
     console.error("Pairing error:", error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
-      message: "Unable to generate pairing code. Try again."
+      message: error.message
     });
   }
 });
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(`SHERRI MD API running on port ${PORT}`);
+  console.log("SHERRI MD API running on port " + PORT);
 });
