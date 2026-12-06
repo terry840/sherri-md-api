@@ -10,6 +10,11 @@ const fs = require("fs");
 const path = require("path");
 
 const sessions = new Map();
+const pending = new Map();
+
+const SESSION_DIR =
+  process.env.SESSION_DIR ||
+  path.join(__dirname, "sessions");
 
 async function generatePairingCode(number) {
   number = String(number).replace(/\D/g, "");
@@ -18,73 +23,64 @@ async function generatePairingCode(number) {
     throw new Error("Invalid phone number");
   }
 
-  const sessionId = number;
-  const authDir = path.join(__dirname, "sessions", sessionId);
+  if (pending.has(number)) {
+    throw new Error("Pairing request already in progress");
+  }
 
+  if (sessions.has(number)) {
+    throw new Error("Session already exists");
+  }
+
+  pending.set(number, true);
+
+  const authDir = path.join(SESSION_DIR, number);
   fs.mkdirSync(authDir, { recursive: true });
 
-  const { state, saveCreds } =
-    await useMultiFileAuthState(authDir);
+  let sock;
 
-  const sock = makeWASocket({
-    auth: state,
-    logger: pino({ level: "silent" }),
-    browser: ["SHERRI MD", "Chrome", "1.0.0"],
-    printQRInTerminal: false,
-    markOnlineOnConnect: false
-  });
+  try {
+    const { state, saveCreds } =
+      await useMultiFileAuthState(authDir);
 
-  sessions.set(sessionId, sock);
+    if (state.creds.registered) {
+      throw new Error("Number is already paired");
+    }
 
-  sock.ev.on("creds.update", saveCreds);
-
-  return new Promise((resolve, reject) => {
-    let finished = false;
-
-    const timer = setTimeout(() => {
-      if (!finished) {
-        finished = true;
-        reject(new Error("Pairing code timeout"));
-      }
-    }, 60000);
-
-    sock.ev.on("connection.update", (update) => {
-      if (
-        update.connection === "close" &&
-        !finished
-      ) {
-        finished = true;
-        clearTimeout(timer);
-        reject(new Error("WhatsApp connection closed"));
-      }
+    sock = makeWASocket({
+      auth: state,
+      logger: pino({ level: "silent" }),
+      browser: ["SHERRI MD", "Chrome", "1.0.0"],
+      printQRInTerminal: false,
+      markOnlineOnConnect: false
     });
 
-    const requestCode = async () => {
-      try {
-        if (!state.creds.registered) {
-          const code = await sock.requestPairingCode(number);
+    sock.ev.on("creds.update", saveCreds);
 
-          if (!finished) {
-            finished = true;
-            clearTimeout(timer);
-            resolve(code);
-          }
-        } else {
-          finished = true;
-          clearTimeout(timer);
-          resolve("ALREADY_PAIRED");
-        }
-      } catch (error) {
-        if (!finished) {
-          finished = true;
-          clearTimeout(timer);
-          reject(error);
-        }
-      }
+    sessions.set(number, sock);
+
+    const code = await sock.requestPairingCode(number);
+
+    return {
+      code,
+      number
     };
 
-    setTimeout(requestCode, 3000);
-  });
+  } catch (error) {
+    if (sock) {
+      sessions.delete(number);
+      try {
+        sock.end(undefined);
+      } catch (_) {}
+    }
+
+    throw error;
+
+  } finally {
+    pending.delete(number);
+  }
 }
 
-module.exports = { generatePairingCode };
+module.exports = {
+  generatePairingCode,
+  sessions
+};
