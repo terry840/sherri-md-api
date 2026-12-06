@@ -48,7 +48,7 @@ async function generatePairingCode(number) {
       }
     }, 60000);
 
-    sock.ev.on("connection.update", async (update) => {
+    sock.ev.on("connection.update", (update) => {
       if (
         update.connection === "close" &&
         !finished
@@ -61,7 +61,7 @@ async function generatePairingCode(number) {
 
     const requestCode = async () => {
       try {
-        if (!sock.authState.creds.registered) {
+        if (!state.creds.registered) {
           const code = await sock.requestPairingCode(number);
 
           if (!finished) {
