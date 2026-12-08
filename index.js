@@ -13,6 +13,7 @@ app.use(cors());
 app.use(express.json());
 
 const PORT = process.env.PORT || 3000;
+const VERIFY_TOKEN = process.env.META_VERIFY_TOKEN;
 
 let totalRequests = 0;
 
@@ -21,31 +22,20 @@ app.use((req, res, next) => {
   next();
 });
 
-// Home
 app.get("/", (req, res) => {
   res.json({
     success: true,
     name: "SHERRI MD API",
     status: "online",
-    version: "1.0.0",
-    endpoints: [
-      "/api/health",
-      "/api/stats",
-      "/api/pair?number=923XXXXXXXXX"
-    ]
+    version: "1.1.0",
+    endpoints: ["/api/health", "/api/stats", "/webhook"]
   });
 });
 
-// Health
 app.get("/api/health", (req, res) => {
-  res.json({
-    success: true,
-    status: "online",
-    service: "SHERRI MD API"
-  });
+  res.json({ success: true, status: "online" });
 });
 
-// Stats
 app.get("/api/stats", (req, res) => {
   res.json({
     success: true,
@@ -55,36 +45,48 @@ app.get("/api/stats", (req, res) => {
   });
 });
 
-// Pairing
 app.get("/api/pair", async (req, res) => {
-  const number = String(req.query.number || "")
-    .replace(/\D/g, "");
+  const number = String(req.query.number || "").replace(/\D/g, "");
 
   if (number.length < 10 || number.length > 15) {
     return res.status(400).json({
       success: false,
-      message: "Valid phone number with country code required"
+      message: "Valid phone number required"
     });
   }
 
   try {
     const result = await generatePairingCode(number);
-
-    return res.json({
+    res.json({
       success: true,
       number: result.number,
-      code: result.code,
-      message: "Pairing code generated successfully"
+      code: result.code
     });
-
   } catch (error) {
-    console.error("Pairing error:", error.message);
-
-    return res.status(500).json({
+    res.status(500).json({
       success: false,
       message: error.message
     });
   }
+});
+
+// Meta webhook verification
+app.get("/webhook", (req, res) => {
+  const mode = req.query["hub.mode"];
+  const token = req.query["hub.verify_token"];
+  const challenge = req.query["hub.challenge"];
+
+  if (mode === "subscribe" && token === VERIFY_TOKEN) {
+    return res.status(200).send(challenge);
+  }
+
+  return res.sendStatus(403);
+});
+
+// Instagram webhook notifications
+app.post("/webhook", (req, res) => {
+  console.log("Instagram webhook:", JSON.stringify(req.body));
+  return res.sendStatus(200);
 });
 
 app.listen(PORT, "0.0.0.0", () => {
